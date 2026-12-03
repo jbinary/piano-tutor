@@ -27,12 +27,14 @@ const state = {
   hand: 'both',
   zoom: 1,
   transpose: 0, // semitones
+  /** Tempo to play at instead of the written one (quarter notes per minute), or null. */
+  tempo: null,
   loop: { on: false, from: 1, to: 4 },
   satisfied: new Set(), // notes of the current step pressed and still held
   held: new Set(),
   wrong: 0, // wrong keys pressed in this pass
   played: 0, // notes played right in this pass
-  /** Seconds this pass took to play, and would take at the written tempo. */
+  /** Seconds this pass took to play, and would take at the tempo played to (written or chosen). */
   time: { played: 0, written: 0 },
   /** When the last step was completed by playing it, to time the next one. @type {{step:number, at:number}|null} */
   lastDone: null,
@@ -85,6 +87,7 @@ async function openScore(id) {
   state.hand = saved.hand ?? 'both';
   state.zoom = saved.zoom ?? 1;
   state.transpose = saved.transpose ?? 0;
+  state.tempo = saved.tempo ?? null;
   state.loop = saved.loop ?? { on: false, from: 1, to: 4 };
   state.best = saved.best ?? {};
 
@@ -297,6 +300,7 @@ function timeStep() {
   if (last && state.step > last.step) {
     let written = 0;
     for (let k = last.step; k < state.step; k++) written += state.steps[k].seconds;
+    written *= tempoScale();
     state.time.written += written;
     state.time.played += Math.min((now - last.at) / 1000, Math.max(10, 3 * written));
   }
@@ -325,8 +329,22 @@ function passScore({ played, wrong, time }) {
 
 const clock = (sec) => `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, '0')}`;
 
-/** What a best is kept for: the hand(s) played and the loop's bars, or the whole piece. */
-const bestKey = () => `${state.hand} ${state.loop.on ? `bars ${state.loop.from}-${state.loop.to}` : 'whole'}`;
+/** The tempo the piece starts at as written (OSMD gives 120 when the file has none). */
+const writtenTempo = () => Math.round(state.steps[0]?.bpm ?? 120);
+
+/**
+ * How much longer each note lasts at the chosen tempo than at the written one. Tempo changes in
+ * the piece keep their proportions.
+ */
+const tempoScale = () => (state.tempo ? writtenTempo() / state.tempo : 1);
+
+/**
+ * What a best is kept for: the hand(s) played and the loop's bars, or the whole piece, and the
+ * tempo when it isn't the written one (a pass at another tempo isn't comparable).
+ */
+const bestKey = () =>
+  `${state.hand} ${state.loop.on ? `bars ${state.loop.from}-${state.loop.to}` : 'whole'}` +
+  (state.tempo ? ` ♩${state.tempo}` : '');
 
 /** Briefly show the pass's score, with the wrong keys, time and tempo it's made from. */
 let statsTimer;
@@ -391,7 +409,7 @@ function saveProgressSoon() {
   const id = state.scoreId;
   saveTimer = setTimeout(() => {
     if (id === null) return;
-    library.saveProgress(id, { step: state.step, hand: state.hand, zoom: state.zoom, transpose: state.transpose, loop: state.loop, best: state.best });
+    library.saveProgress(id, { step: state.step, hand: state.hand, zoom: state.zoom, transpose: state.transpose, tempo: state.tempo, loop: state.loop, best: state.best });
   }, 500);
 }
 
@@ -497,6 +515,8 @@ function syncControls() {
   $('#loop-from').value = state.loop.from;
   $('#loop-to').value = state.loop.to;
   $('#transpose').value = String(state.transpose);
+  $('#tempo').placeholder = String(writtenTempo());
+  $('#tempo').value = state.tempo ?? '';
 }
 
 for (const b of document.querySelectorAll('[data-hand]')) {
@@ -530,6 +550,15 @@ $('#loop-from').addEventListener('change', () => {
   }
 });
 $('#loop-to').addEventListener('change', readLoop);
+
+// A tempo of your own for this piece; empty (or the written one) goes back to the written tempo.
+$('#tempo').addEventListener('change', () => {
+  const n = Math.round(Number($('#tempo').value));
+  state.tempo = n > 0 && n !== writtenTempo() ? Math.min(400, Math.max(20, n)) : null;
+  resetStats(); // a pass timed partly at another tempo doesn't count
+  syncControls();
+  saveProgressSoon();
+});
 
 $('#btn-restart').addEventListener('click', () => {
   resetStats();

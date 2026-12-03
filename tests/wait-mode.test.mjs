@@ -26,7 +26,7 @@ w.eval(bundle.outputFiles[0].text);
 
 const t = w.__tutor;
 const file = new w.File([fs.readFileSync(`${ROOT}/samples/test-two-hands.musicxml`)], 'test-two-hands.musicxml');
-file.arrayBuffer ??= async () => fs.readFileSync(`${ROOT}/samples/test-two-hands.musicxml`).buffer;
+file.arrayBuffer ??= async () => { const b = fs.readFileSync(`${ROOT}/samples/test-two-hands.musicxml`); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); };
 await t.addFile(file);
 
 const S = t.state;
@@ -97,7 +97,7 @@ play(60, 64, 67);
 assert.equal(S.step, 0, 'looped back'); assert.equal(cursorBar(), 0);
 const stats = statsEl;
 assert.equal(stats.hidden, false);
-const passTime = 4 * beat + 10; // 0:12 at 100 bpm
+const passTime = 4 * beat + 10; // 0:12 at 120 bpm
 const tempoPct = Math.round((100 * 3 * beat) / passTime);
 const expectScore = Math.round(100 * (8 / 9) ** 2 * ((3 * beat) / passTime));
 assert.equal(stats.querySelector('.score').textContent, `🔁 Score ${expectScore}`);
@@ -119,6 +119,26 @@ assert.equal(S.best['both bars 1-1'].score, expectScore);
 play(60, 48); w.document.querySelector('#btn-next').click(); play(64, 43); play(60, 64, 67);
 assert.equal(stats.querySelector('.best'), null);
 console.log('loop: ok');
+
+// a tempo of your own: half the written one gives each quarter twice the time, and its own best
+const tempoIn = w.document.querySelector('#tempo');
+assert.equal(tempoIn.placeholder, String(S.steps[0].bpm), 'the written tempo is shown');
+assert.equal(tempoIn.value, '');
+tempoIn.value = String(S.steps[0].bpm / 2); tempoIn.dispatchEvent(new w.Event('change'));
+assert.equal(S.tempo, S.steps[0].bpm / 2);
+statsEl.hidden = true;
+play(60, 48); now += 2000 * beat; play(62); now += 2000 * beat; play(64, 43); now += 2000 * beat; play(60, 64, 67);
+assert.equal(stats.querySelector('.details').textContent.split(' · ').at(-1), '100% of tempo');
+assert.equal(stats.querySelector('.score').textContent, '🔁 Score 100');
+assert.equal(S.best[`both bars 1-1 ♩${S.tempo}`].score, 100, 'kept apart from bests at the written tempo');
+assert.equal(S.best['both bars 1-1'].score, expectScore);
+await new Promise((r) => setTimeout(r, 700));
+await t.openScore(S.scoreId);
+assert.equal(S.tempo, S.steps[0].bpm / 2, 'saved per piece'); assert.equal(tempoIn.value, String(S.tempo));
+tempoIn.value = String(S.steps[0].bpm); tempoIn.dispatchEvent(new w.Event('change'));
+assert.equal(S.tempo, null, 'the written tempo means no override'); assert.equal(tempoIn.value, '');
+statsEl.hidden = true;
+console.log('tempo: ok');
 
 // prev/next buttons and cursor sync
 w.document.querySelector('#btn-next').click(); w.document.querySelector('#btn-next').click();
